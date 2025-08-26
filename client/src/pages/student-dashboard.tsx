@@ -45,7 +45,7 @@ export default function StudentDashboard() {
     }
   });
 
-  const { data: studentBatches = [], isLoading: batchesLoading } = useQuery({
+  const { data: studentBatches = [], isLoading: batchesLoading } = useQuery<any[]>({
     queryKey: ["/api/students", student?.id, "batches"],
     enabled: !!student?.id,
   });

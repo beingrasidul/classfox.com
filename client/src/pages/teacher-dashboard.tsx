@@ -44,7 +44,7 @@ export default function TeacherDashboard() {
     }
   });
 
-  const { data: batches = [], isLoading: batchesLoading } = useQuery({
+  const { data: batches = [], isLoading: batchesLoading } = useQuery<any[]>({
     queryKey: ["/api/teachers", teacher?.id, "batches"],
     enabled: !!teacher?.id,
   });
@@ -107,8 +107,8 @@ export default function TeacherDashboard() {
   }
 
   const totalBatches = batches.length;
-  const totalStudents = batches.reduce((sum: number, batch: any) => sum + batch.studentCount, 0);
-  const activeBatches = batches.filter((batch: any) => batch.studentCount > 0).length;
+  const totalStudents = batches.reduce((sum: number, batch: any) => sum + (batch.studentCount || 0), 0);
+  const activeBatches = batches.filter((batch: any) => (batch.studentCount || 0) > 0).length;
 
   return (
     <div className="min-h-screen bg-slate-50">
