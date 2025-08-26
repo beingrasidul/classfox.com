@@ -10,6 +10,8 @@ import Login from "@/pages/login";
 import AccountSuccess from "@/pages/account-success";
 import TeacherDashboard from "@/pages/teacher-dashboard";
 import StudentDashboard from "@/pages/student-dashboard";
+import TeacherDashboardEnhanced from "@/pages/teacher-dashboard-enhanced";
+import StudentDashboardEnhanced from "@/pages/student-dashboard-enhanced";
 import NotFound from "@/pages/not-found";
 import ToastNotification from "@/components/toast-notification";
 
@@ -21,8 +23,8 @@ function Router() {
       <Route path="/student/signup" component={StudentSignup} />
       <Route path="/login" component={Login} />
       <Route path="/account-success" component={AccountSuccess} />
-      <Route path="/teacher/dashboard" component={TeacherDashboard} />
-      <Route path="/student/dashboard" component={StudentDashboard} />
+      <Route path="/teacher/dashboard" component={TeacherDashboardEnhanced} />
+      <Route path="/student/dashboard" component={StudentDashboardEnhanced} />
       <Route component={NotFound} />
     </Switch>
   );

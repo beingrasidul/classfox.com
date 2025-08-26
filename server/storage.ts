@@ -1,4 +1,4 @@
-import { type Teacher, type Student, type Batch, type BatchEnrollment, type InsertTeacher, type InsertStudent, type InsertBatch, type InsertBatchEnrollment } from "@shared/schema";
+import { type Teacher, type Student, type Batch, type BatchEnrollment, type Message, type TestPerformance, type InsertTeacher, type InsertStudent, type InsertBatch, type InsertBatchEnrollment, type InsertMessage, type InsertTestPerformance } from "@shared/schema";
 import { randomUUID } from "crypto";
 
 export interface IStorage {
@@ -20,8 +20,20 @@ export interface IStorage {
   createEnrollment(enrollment: InsertBatchEnrollment): Promise<BatchEnrollment>;
   getEnrollmentsByBatch(batchId: string): Promise<BatchEnrollment[]>;
   getEnrollmentsByStudent(studentId: string): Promise<BatchEnrollment[]>;
-  getBatchWithStudents(batchId: string): Promise<{ batch: Batch; students: Student[] } | undefined>;
-  getStudentBatches(studentId: string): Promise<{ batch: Batch; teacher: Teacher }[]>;
+  getBatchWithStudents(batchId: string): Promise<{ batch: Batch; students: (Student & { paymentStatus: string })[] } | undefined>;
+  getStudentBatches(studentId: string): Promise<{ batch: Batch; teacher: Teacher; paymentStatus: string }[]>;
+  updatePaymentStatus(batchId: string, studentId: string, status: 'paid' | 'due'): Promise<void>;
+  
+  // Messages
+  createMessage(message: InsertMessage): Promise<Message>;
+  getMessagesByBatch(batchId: string): Promise<Message[]>;
+  getMessagesBetweenUsers(userId1: string, userId2: string): Promise<Message[]>;
+  markMessageAsRead(messageId: string): Promise<void>;
+  
+  // Test Performance
+  createTestPerformance(performance: InsertTestPerformance): Promise<TestPerformance>;
+  getStudentPerformances(studentId: string, batchId?: string): Promise<TestPerformance[]>;
+  getBatchPerformances(batchId: string): Promise<TestPerformance[]>;
   
   // Utility
   isCodeUnique(code: string): Promise<boolean>;
@@ -32,12 +44,16 @@ export class MemStorage implements IStorage {
   private students: Map<string, Student>;
   private batches: Map<string, Batch>;
   private enrollments: Map<string, BatchEnrollment>;
+  private messages: Map<string, Message>;
+  private testPerformances: Map<string, TestPerformance>;
 
   constructor() {
     this.teachers = new Map();
     this.students = new Map();
     this.batches = new Map();
     this.enrollments = new Map();
+    this.messages = new Map();
+    this.testPerformances = new Map();
   }
 
   private generateUniqueId(prefix: string): string {
@@ -124,6 +140,7 @@ export class MemStorage implements IStorage {
     const batchEnrollment: BatchEnrollment = {
       ...enrollment,
       id,
+      paymentStatus: 'due',
       joinedAt: new Date(),
     };
     this.enrollments.set(id, batchEnrollment);
@@ -138,22 +155,26 @@ export class MemStorage implements IStorage {
     return Array.from(this.enrollments.values()).filter(enrollment => enrollment.studentId === studentId);
   }
 
-  async getBatchWithStudents(batchId: string): Promise<{ batch: Batch; students: Student[] } | undefined> {
+  async getBatchWithStudents(batchId: string): Promise<{ batch: Batch; students: (Student & { paymentStatus: string })[] } | undefined> {
     const batch = await this.getBatch(batchId);
     if (!batch) return undefined;
 
     const enrollments = await this.getEnrollmentsByBatch(batchId);
-    const students = await Promise.all(
-      enrollments.map(enrollment => this.getStudent(enrollment.studentId))
+    const studentsWithPayment = await Promise.all(
+      enrollments.map(async enrollment => {
+        const student = await this.getStudent(enrollment.studentId);
+        if (!student) return null;
+        return { ...student, paymentStatus: enrollment.paymentStatus };
+      })
     );
 
     return {
       batch,
-      students: students.filter((student): student is Student => student !== undefined),
+      students: studentsWithPayment.filter((student): student is Student & { paymentStatus: string } => student !== null),
     };
   }
 
-  async getStudentBatches(studentId: string): Promise<{ batch: Batch; teacher: Teacher }[]> {
+  async getStudentBatches(studentId: string): Promise<{ batch: Batch; teacher: Teacher; paymentStatus: string }[]> {
     const enrollments = await this.getEnrollmentsByStudent(studentId);
     const results = await Promise.all(
       enrollments.map(async (enrollment) => {
@@ -163,15 +184,89 @@ export class MemStorage implements IStorage {
         const teacher = await this.getTeacher(batch.teacherId);
         if (!teacher) return null;
         
-        return { batch, teacher };
+        return { batch, teacher, paymentStatus: enrollment.paymentStatus };
       })
     );
 
-    return results.filter((result): result is { batch: Batch; teacher: Teacher } => result !== null);
+    return results.filter((result): result is { batch: Batch; teacher: Teacher; paymentStatus: string } => result !== null);
   }
 
   async isCodeUnique(code: string): Promise<boolean> {
     return !(await this.getBatchByCode(code));
+  }
+
+  async updatePaymentStatus(batchId: string, studentId: string, status: 'paid' | 'due'): Promise<void> {
+    const enrollments = Array.from(this.enrollments.values());
+    const enrollment = enrollments.find(e => e.batchId === batchId && e.studentId === studentId);
+    if (enrollment) {
+      enrollment.paymentStatus = status;
+      this.enrollments.set(enrollment.id, enrollment);
+    }
+  }
+
+  // Messages
+  async createMessage(insertMessage: InsertMessage): Promise<Message> {
+    const id = randomUUID();
+    const message: Message = {
+      ...insertMessage,
+      id,
+      type: insertMessage.type || 'text',
+      batchId: insertMessage.batchId || null,
+      isRead: 0,
+      createdAt: new Date(),
+    };
+    this.messages.set(id, message);
+    return message;
+  }
+
+  async getMessagesByBatch(batchId: string): Promise<Message[]> {
+    return Array.from(this.messages.values())
+      .filter(message => message.batchId === batchId)
+      .sort((a, b) => (a.createdAt?.getTime() || 0) - (b.createdAt?.getTime() || 0));
+  }
+
+  async getMessagesBetweenUsers(userId1: string, userId2: string): Promise<Message[]> {
+    return Array.from(this.messages.values())
+      .filter(message => 
+        (message.fromId === userId1 && message.toId === userId2) ||
+        (message.fromId === userId2 && message.toId === userId1)
+      )
+      .sort((a, b) => (a.createdAt?.getTime() || 0) - (b.createdAt?.getTime() || 0));
+  }
+
+  async markMessageAsRead(messageId: string): Promise<void> {
+    const message = this.messages.get(messageId);
+    if (message) {
+      message.isRead = 1;
+      this.messages.set(messageId, message);
+    }
+  }
+
+  // Test Performance
+  async createTestPerformance(insertPerformance: InsertTestPerformance): Promise<TestPerformance> {
+    const id = randomUUID();
+    const performance: TestPerformance = {
+      ...insertPerformance,
+      id,
+      completedAt: new Date(),
+    };
+    this.testPerformances.set(id, performance);
+    return performance;
+  }
+
+  async getStudentPerformances(studentId: string, batchId?: string): Promise<TestPerformance[]> {
+    return Array.from(this.testPerformances.values())
+      .filter(perf => 
+        perf.studentId === studentId && 
+        (!batchId || perf.batchId === batchId)
+      )
+      .sort((a, b) => (b.completedAt?.getTime() || 0) - (a.completedAt?.getTime() || 0));
+  }
+
+  async getBatchPerformances(batchId: string): Promise<TestPerformance[]> {
+    return Array.from(this.testPerformances.values())
+      .filter(perf => perf.batchId === batchId)
+      .sort((a, b) => (b.completedAt?.getTime() || 0) - (a.completedAt?.getTime() || 0));
   }
 }
 

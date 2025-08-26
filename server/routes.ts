@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
-import { insertTeacherSchema, insertStudentSchema, insertBatchSchema } from "@shared/schema";
+import { insertTeacherSchema, insertStudentSchema, insertBatchSchema, insertMessageSchema, insertTestPerformanceSchema } from "@shared/schema";
 import { z } from "zod";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -222,6 +222,131 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(studentBatches);
     } catch (error) {
       res.status(500).json({ message: "Failed to get student batches" });
+    }
+  });
+
+  // Payment routes
+  app.patch("/api/enrollments/:batchId/:studentId/payment", async (req, res) => {
+    try {
+      const { batchId, studentId } = req.params;
+      const { status } = req.body;
+      
+      if (!['paid', 'due'].includes(status)) {
+        return res.status(400).json({ message: "Invalid payment status" });
+      }
+
+      await storage.updatePaymentStatus(batchId, studentId, status);
+      
+      // If payment is marked as paid, send confirmation message
+      if (status === 'paid') {
+        const batch = await storage.getBatch(batchId);
+        const student = await storage.getStudent(studentId);
+        
+        if (batch && student) {
+          // Create payment confirmation message
+          await storage.createMessage({
+            fromId: batch.teacherId,
+            toId: studentId,
+            batchId,
+            content: "Your payment is done",
+            type: "payment_confirmation"
+          });
+          
+          // Broadcast real-time confirmation to student
+          broadcastToStudent(studentId, {
+            type: 'payment_confirmed',
+            data: {
+              message: 'Your payment is done',
+              batch,
+            },
+          });
+        }
+      }
+      
+      res.json({ message: "Payment status updated successfully" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update payment status" });
+    }
+  });
+
+  // Message routes
+  app.post("/api/messages", async (req, res) => {
+    try {
+      const messageData = insertMessageSchema.parse(req.body);
+      const message = await storage.createMessage(messageData);
+      
+      // Broadcast message to recipient
+      if (messageData.toId.startsWith('STU-')) {
+        broadcastToStudent(messageData.toId, {
+          type: 'new_message',
+          data: { message },
+        });
+      } else if (messageData.toId.startsWith('TCH-')) {
+        broadcastToTeacher(messageData.toId, {
+          type: 'new_message',
+          data: { message },
+        });
+      }
+      
+      res.json(message);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid message data", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to send message" });
+    }
+  });
+
+  app.get("/api/batches/:batchId/messages", async (req, res) => {
+    try {
+      const messages = await storage.getMessagesByBatch(req.params.batchId);
+      res.json(messages);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get messages" });
+    }
+  });
+
+  app.get("/api/messages/:userId1/:userId2", async (req, res) => {
+    try {
+      const { userId1, userId2 } = req.params;
+      const messages = await storage.getMessagesBetweenUsers(userId1, userId2);
+      res.json(messages);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get messages" });
+    }
+  });
+
+  // Test performance routes
+  app.post("/api/test-performances", async (req, res) => {
+    try {
+      const performanceData = insertTestPerformanceSchema.parse(req.body);
+      const performance = await storage.createTestPerformance(performanceData);
+      res.json(performance);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid performance data", errors: error.errors });
+      }
+      res.status(500).json({ message: "Failed to save test performance" });
+    }
+  });
+
+  app.get("/api/students/:studentId/performances", async (req, res) => {
+    try {
+      const { studentId } = req.params;
+      const { batchId } = req.query;
+      const performances = await storage.getStudentPerformances(studentId, batchId as string);
+      res.json(performances);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get student performances" });
+    }
+  });
+
+  app.get("/api/batches/:batchId/performances", async (req, res) => {
+    try {
+      const performances = await storage.getBatchPerformances(req.params.batchId);
+      res.json(performances);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get batch performances" });
     }
   });
 
